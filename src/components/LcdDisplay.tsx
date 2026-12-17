@@ -1,5 +1,6 @@
 
 import React, { useState, useRef, useEffect } from 'react';
+import { createPortal } from 'react-dom';
 import { RdsData, PTY_RDS, PTY_RBDS, PTY_COMBINED } from '../types';
 import { ECC_COUNTRY_MAP, LIC_LANGUAGE_MAP, FACTORY_PI_MAP } from '../constants';
 
@@ -761,6 +762,8 @@ const FlagBadge: React.FC<{
   onHover?: () => void;
 }> = ({ active, label, alert, color, tooltip, onClick, blinking, blinkMode, onHover }) => {
   const [showTooltip, setShowTooltip] = useState(false);
+  const [tooltipPos, setTooltipPos] = useState<{ top: number; left: number; placeBelow: boolean } | null>(null);
+  const badgeRef = useRef<HTMLDivElement>(null);
   const tooltipTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const handleMouseEnter = () => {
@@ -769,6 +772,15 @@ const FlagBadge: React.FC<{
     }
     if (tooltip) {
       tooltipTimerRef.current = setTimeout(() => {
+        if (badgeRef.current) {
+          const rect = badgeRef.current.getBoundingClientRect();
+          const placeBelow = rect.top < 60;
+          setTooltipPos({
+            top: placeBelow ? rect.bottom + 8 : rect.top - 8,
+            left: rect.left + rect.width / 2,
+            placeBelow
+          });
+        }
         setShowTooltip(true);
       }, 200);
     }
@@ -812,6 +824,7 @@ const FlagBadge: React.FC<{
 
   return (
     <div 
+      ref={badgeRef}
       className="relative inline-block" 
       onMouseEnter={handleMouseEnter} 
       onMouseLeave={handleMouseLeave}
@@ -822,11 +835,21 @@ const FlagBadge: React.FC<{
         >
           {label}
         </span>
-        {showTooltip && tooltip && (
-          <div className="absolute bottom-full left-1/2 -translate-x-1/2 mb-2 px-4 py-2 bg-slate-800 text-white text-sm font-mono rounded border border-slate-600 shadow-[0_4px_12px_rgba(0,0,0,0.5)] z-50 animate-in fade-in zoom-in-95 duration-200 whitespace-pre pointer-events-none text-left">
-            {tooltip}
-            <div className="absolute top-full left-1/2 -translate-x-1/2 -mt-[1px] border-4 border-transparent border-t-slate-600"></div>
-          </div>
+        {showTooltip && tooltip && tooltipPos && createPortal(
+          <div
+            style={{ top: tooltipPos.top, left: tooltipPos.left }}
+            className={`fixed z-[99999] pointer-events-none -translate-x-1/2 ${tooltipPos.placeBelow ? '' : '-translate-y-full'}`}
+          >
+            <div className="relative px-4 py-2 bg-slate-800 text-white text-sm font-mono rounded border border-slate-600 shadow-[0_4px_12px_rgba(0,0,0,0.5)] animate-in fade-in zoom-in-95 duration-200 whitespace-pre text-left">
+              {tooltip}
+              {tooltipPos.placeBelow ? (
+                <div className="absolute bottom-full left-1/2 -translate-x-1/2 -mb-[1px] border-4 border-transparent border-b-slate-600"></div>
+              ) : (
+                <div className="absolute top-full left-1/2 -translate-x-1/2 -mt-[1px] border-4 border-transparent border-t-slate-600"></div>
+              )}
+            </div>
+          </div>,
+          document.body
         )}
     </div>
   );
