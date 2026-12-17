@@ -58,10 +58,13 @@ interface DecoderState {
   // RT Verification Masks (to ensure full decoding)
   rtMask0: boolean[]; 
   rtMask1: boolean[]; 
+  rtCycleMask0: boolean[];
+  rtCycleMask1: boolean[];
   
   // RT Stability
   rtCandidateString: string;
   rtStableSince: number;
+  rtCandidateCommitted: boolean;
   rtIs2B: boolean;
 
   afSet: string[];
@@ -657,6 +660,32 @@ const getCurrentDateTime = (state: DecoderState): string => {
   return `${dateStr} ${timeStr}`;
 };
 
+const recordRtHistory = (state: DecoderState, rawRt: string, isB: boolean, timeStr: string) => {
+  const currentLine: 'A' | 'B' = isB ? 'B' : 'A';
+  const last = state.rtHistoryBuffer[0];
+  if (last && last.text === rawRt) {
+    last.count = (last.count || 1) + 1;
+    const prevLine = last.line || (last.isB ? 'B' : 'A');
+    if (prevLine !== currentLine) {
+      last.line = 'A+B';
+    } else {
+      last.line = prevLine;
+    }
+  } else {
+    state.rtHistoryBuffer.unshift({
+      time: timeStr,
+      text: rawRt,
+      isB: isB,
+      line: currentLine,
+      count: 1
+    });
+    if (state.rtHistoryBuffer.length > 200) {
+      state.rtHistoryBuffer.pop();
+    }
+  }
+  state.isDirty = true;
+};
+
 const getRawTimestamp = (): string => {
   const pad = (n: number) => n.toString().padStart(2, '0');
   const now = new Date();
@@ -725,8 +754,11 @@ const App: React.FC = () => {
     rtBuffer1: new Array(64).fill(' '), 
     rtMask0: new Array(64).fill(false),
     rtMask1: new Array(64).fill(false),
+    rtCycleMask0: new Array(64).fill(false),
+    rtCycleMask1: new Array(64).fill(false),
     rtCandidateString: "",
     rtStableSince: 0,
+    rtCandidateCommitted: false,
     rtIs2B: false,
 
     afSet: [], 
@@ -1357,8 +1389,11 @@ const App: React.FC = () => {
     state.rtBuffer1.fill(' ');
     state.rtMask0.fill(false);
     state.rtMask1.fill(false);
+    state.rtCycleMask0.fill(false);
+    state.rtCycleMask1.fill(false);
     state.rtCandidateString = "";
     state.rtStableSince = 0;
+    state.rtCandidateCommitted = false;
     state.rtIs2B = false;
 
     state.afSet = [];
@@ -1520,8 +1555,11 @@ const App: React.FC = () => {
         state.rtBuffer1.fill(' ');
         state.rtMask0.fill(false);
         state.rtMask1.fill(false);
+        state.rtCycleMask0.fill(false);
+        state.rtCycleMask1.fill(false);
         state.rtCandidateString = "";
         state.rtStableSince = 0;
+        state.rtCandidateCommitted = false;
     state.rtIs2B = false;
 
         state.afSet = [];
@@ -2729,13 +2767,16 @@ const App: React.FC = () => {
       if (state.abFlag !== textAbFlag) {
         state.abFlag = textAbFlag;
         state.rtCandidateString = "";
+        state.rtCandidateCommitted = false;
         state.rtPlusTags.forEach((tag) => {
           tag.isCached = true;
         });
         if (textAbFlag) {
           state.rtMask1.fill(false);
+          state.rtCycleMask1.fill(false);
         } else {
           state.rtMask0.fill(false);
+          state.rtCycleMask0.fill(false);
         }
         (textAbFlag ? state.rtBuffer1 : state.rtBuffer0).fill(' '); 
       }
@@ -2744,24 +2785,66 @@ const App: React.FC = () => {
       const address = g2 & 0x0F; 
       const target = textAbFlag ? state.rtBuffer1 : state.rtBuffer0;
       const mask = textAbFlag ? state.rtMask1 : state.rtMask0;
+      const cycleMask = textAbFlag ? state.rtCycleMask1 : state.rtCycleMask0;
       if (isGroup2A) {
         const idx = address * 4;
         if (idx < 64) {
           if (!isNaN(g3)) {
-            target[idx] = String.fromCharCode((g3 >> 8) & 0xFF); mask[idx] = true;
-            target[idx+1] = String.fromCharCode(g3 & 0xFF); mask[idx+1] = true;
+            target[idx] = String.fromCharCode((g3 >> 8) & 0xFF); mask[idx] = true; cycleMask[idx] = true;
+            target[idx+1] = String.fromCharCode(g3 & 0xFF); mask[idx+1] = true; cycleMask[idx+1] = true;
           }
           if (!isNaN(g4)) {
-            target[idx+2] = String.fromCharCode((g4 >> 8) & 0xFF); mask[idx+2] = true;
-            target[idx+3] = String.fromCharCode(g4 & 0xFF); mask[idx+3] = true;
+            target[idx+2] = String.fromCharCode((g4 >> 8) & 0xFF); mask[idx+2] = true; cycleMask[idx+2] = true;
+            target[idx+3] = String.fromCharCode(g4 & 0xFF); mask[idx+3] = true; cycleMask[idx+3] = true;
           }
         }
       } else {
         const idx = address * 2;
         if (idx < 32) { 
           if (!isNaN(g4)) {
-            target[idx] = String.fromCharCode((g4 >> 8) & 0xFF); mask[idx] = true;
-            target[idx+1] = String.fromCharCode(g4 & 0xFF); mask[idx+1] = true;
+            target[idx] = String.fromCharCode((g4 >> 8) & 0xFF); mask[idx] = true; cycleMask[idx] = true;
+            target[idx+1] = String.fromCharCode(g4 & 0xFF); mask[idx+1] = true; cycleMask[idx+1] = true;
+          }
+        }
+      }
+
+      const targetLen = state.rtIs2B ? 32 : 64;
+      const activeBuf = state.rtIs2B ? target.slice(0, 32) : target;
+      const termIdx = activeBuf.indexOf('\r');
+      const isMaskComplete = termIdx !== -1
+        ? mask.slice(0, termIdx + 1).every(Boolean)
+        : mask.slice(0, targetLen).every(Boolean);
+      const isCycleComplete = termIdx !== -1
+        ? cycleMask.slice(0, termIdx + 1).every(Boolean)
+        : cycleMask.slice(0, targetLen).every(Boolean);
+
+      if (isMaskComplete) {
+        const rawRt = renderRdsBuffer(activeBuf, false, true).replace(/ +$/, '');
+        const now = Date.now();
+        if (state.rtCandidateString === "") {
+          if (rawRt.trim().length > 0) {
+            state.rtCandidateString = rawRt;
+            state.rtStableSince = now;
+            state.rtCandidateCommitted = true;
+            recordRtHistory(state, rawRt, state.abFlag, state.lastTimeString || new Date(now).toLocaleTimeString());
+            cycleMask.fill(false);
+          }
+        } else if (rawRt !== state.rtCandidateString) {
+          state.rtCandidateString = rawRt;
+          state.rtStableSince = now;
+          state.rtCandidateCommitted = false;
+        } else if (isCycleComplete) {
+          if (state.rtCandidateCommitted) {
+            if (rawRt.trim().length > 0) {
+              recordRtHistory(state, rawRt, state.abFlag, state.lastTimeString || new Date(now).toLocaleTimeString());
+              cycleMask.fill(false);
+            }
+          } else if (now - state.rtStableSince >= 2000) {
+            if (rawRt.trim().length > 0) {
+              state.rtCandidateCommitted = true;
+              recordRtHistory(state, rawRt, state.abFlag, state.lastTimeString || new Date(now).toLocaleTimeString());
+              cycleMask.fill(false);
+            }
           }
         }
       }
@@ -3204,39 +3287,16 @@ const App: React.FC = () => {
         
         const cRtBuf = state.abFlag ? state.rtBuffer1 : state.rtBuffer0; 
         const cRtMsk = state.abFlag ? state.rtMask1 : state.rtMask0;
-        const termIdx = cRtBuf.indexOf('\r'); 
-        let isRtC = termIdx !== -1 ? cRtMsk.slice(0, termIdx).every(Boolean) : cRtMsk.slice(0, state.rtIs2B ? 32 : 64).every(Boolean);
-        let rawRt = renderRdsBuffer(state.rtIs2B ? cRtBuf.slice(0, 32) : cRtBuf, false, true).replace(/ +$/, '');
-        if (isRtC) {
-          if (state.rtCandidateString === "") {
-            state.rtCandidateString = rawRt;
-            state.rtStableSince = now;
-            const last = state.rtHistoryBuffer[0];
-            if ((!last || last.text !== rawRt) && rawRt.trim().length > 0) { 
-              state.rtHistoryBuffer.unshift({ 
-                time: state.lastTimeString || new Date().toLocaleTimeString(), 
-                text: rawRt,
-                isB: state.abFlag
-              }); 
-              if (state.rtHistoryBuffer.length > 200) {
-                state.rtHistoryBuffer.pop();
-              }
-            }
-          } else if (rawRt !== state.rtCandidateString) { 
-            state.rtCandidateString = rawRt; 
-            state.rtStableSince = now; 
-          } else if (now - state.rtStableSince >= 2000) {
-            const last = state.rtHistoryBuffer[0];
-            if ((!last || last.text !== rawRt) && rawRt.trim().length > 0) { 
-              state.rtHistoryBuffer.unshift({ 
-                time: state.lastTimeString || new Date().toLocaleTimeString(), 
-                text: rawRt,
-                isB: state.abFlag
-              }); 
-              if (state.rtHistoryBuffer.length > 200) {
-                state.rtHistoryBuffer.pop();
-              }
-            }
+        const cRtCycleMsk = state.abFlag ? state.rtCycleMask1 : state.rtCycleMask0;
+        const activeBuf = state.rtIs2B ? cRtBuf.slice(0, 32) : cRtBuf;
+        const termIdx = activeBuf.indexOf('\r'); 
+        const isRtC = termIdx !== -1 ? cRtMsk.slice(0, termIdx + 1).every(Boolean) : cRtMsk.slice(0, state.rtIs2B ? 32 : 64).every(Boolean);
+        const rawRt = renderRdsBuffer(activeBuf, false, true).replace(/ +$/, '');
+        if (isRtC && !state.rtCandidateCommitted && state.rtCandidateString !== "" && rawRt === state.rtCandidateString && now - state.rtStableSince >= 2000) {
+          if (rawRt.trim().length > 0) {
+            state.rtCandidateCommitted = true;
+            recordRtHistory(state, rawRt, state.abFlag, state.lastTimeString || new Date().toLocaleTimeString());
+            cRtCycleMsk.fill(false);
           }
         }
         const afBLists: Record<string, string[]> = {}; 
@@ -3676,8 +3736,11 @@ const App: React.FC = () => {
     state.rtBuffer1.fill(' ');
     state.rtMask0.fill(false);
     state.rtMask1.fill(false);
+    state.rtCycleMask0.fill(false);
+    state.rtCycleMask1.fill(false);
     state.rtCandidateString = "";
     state.rtStableSince = 0;
+    state.rtCandidateCommitted = false;
     state.rtIs2B = false;
     state.afSet = [];
     state.afMethodAG3s.clear();
@@ -3860,39 +3923,17 @@ const App: React.FC = () => {
           
           const cRtBuf = state.abFlag ? state.rtBuffer1 : state.rtBuffer0; 
           const cRtMsk = state.abFlag ? state.rtMask1 : state.rtMask0;
-          const termIdx = cRtBuf.indexOf('\r'); 
-          let isRtC = termIdx !== -1 ? cRtMsk.slice(0, termIdx).every(Boolean) : cRtMsk.slice(0, state.rtIs2B ? 32 : 64).every(Boolean);
-          let rawRt = renderRdsBuffer(state.rtIs2B ? cRtBuf.slice(0, 32) : cRtBuf, false, true).replace(/ +$/, '');
-          if (isRtC) {
-            if (state.rtCandidateString === "") {
-              state.rtCandidateString = rawRt;
-              state.rtStableSince = virtualTime;
-              const last = state.rtHistoryBuffer[0];
-              if ((!last || last.text !== rawRt) && rawRt.trim().length > 0) { 
-                state.rtHistoryBuffer.unshift({ 
-                  time: ts && ts.match(/(\d{2}:\d{2}:\d{2})/) ? ts.match(/(\d{2}:\d{2}:\d{2})/)![1] : new Date(virtualTime).toLocaleTimeString(), 
-                  text: rawRt,
-                  isB: state.abFlag
-                }); 
-                if (state.rtHistoryBuffer.length > 200) {
-                  state.rtHistoryBuffer.pop();
-                }
-              }
-            } else if (rawRt !== state.rtCandidateString) { 
-              state.rtCandidateString = rawRt; 
-              state.rtStableSince = virtualTime; 
-            } else if (virtualTime - state.rtStableSince >= 2000) {
-              const last = state.rtHistoryBuffer[0];
-              if ((!last || last.text !== rawRt) && rawRt.trim().length > 0) { 
-                state.rtHistoryBuffer.unshift({ 
-                  time: ts && ts.match(/(\d{2}:\d{2}:\d{2})/) ? ts.match(/(\d{2}:\d{2}:\d{2})/)![1] : new Date(virtualTime).toLocaleTimeString(), 
-                  text: rawRt,
-                  isB: state.abFlag
-                }); 
-                if (state.rtHistoryBuffer.length > 200) {
-                  state.rtHistoryBuffer.pop();
-                }
-              }
+          const cRtCycleMsk = state.abFlag ? state.rtCycleMask1 : state.rtCycleMask0;
+          const activeBuf = state.rtIs2B ? cRtBuf.slice(0, 32) : cRtBuf;
+          const termIdx = activeBuf.indexOf('\r'); 
+          const isRtC = termIdx !== -1 ? cRtMsk.slice(0, termIdx + 1).every(Boolean) : cRtMsk.slice(0, state.rtIs2B ? 32 : 64).every(Boolean);
+          const rawRt = renderRdsBuffer(activeBuf, false, true).replace(/ +$/, '');
+          if (isRtC && !state.rtCandidateCommitted && state.rtCandidateString !== "" && rawRt === state.rtCandidateString && virtualTime - state.rtStableSince >= 2000) {
+            if (rawRt.trim().length > 0) {
+              state.rtCandidateCommitted = true;
+              const timeStr = ts && ts.match(/(\d{2}:\d{2}:\d{2})/) ? ts.match(/(\d{2}:\d{2}:\d{2})/)![1] : new Date(virtualTime).toLocaleTimeString();
+              recordRtHistory(state, rawRt, state.abFlag, timeStr);
+              cRtCycleMsk.fill(false);
             }
           }
         }

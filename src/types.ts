@@ -145,6 +145,8 @@ export interface RtHistoryItem {
     time: string;
     text: string;
     isB?: boolean;
+    line?: 'A' | 'B' | 'A+B';
+    count?: number;
 }
 
 export interface TaHistoryItem {
