@@ -1,5 +1,12 @@
 # RDSExpert Changelog
 
+### --- 18/12/2026 ---
+- Fixed a bug in the EON list that, in very specific cases, prevented the full display of certain PS. (The last two characters were missing and replaced by a " - ")
+- Fixed a bug that caused the TA tooltip to split.
+- Improved the TA activation/deactivation history to include only stations that send both TP and TA flags at the same time. Stations sending TA flag only are now ignored.
+- Radiotext History: Added a repetition counter to track how many times a same message is sent by the RDS encoder.
+- Radiotext History: Messages repeated on both line A and line B are no longer displayed separately as "A" and "B". Instead, they are merged and labeled as "A+B".
+
 ### --- 26/09/2026 ---
 - Added "Coverage area" values as a tooltip on the PI field (Local, International, National, Supra-regional, Regional).
 - Fixed a display issue at startup.
