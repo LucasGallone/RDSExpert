@@ -1681,6 +1681,13 @@ const App: React.FC = () => {
     state.tp = tp;
     state.pty = pty;
 
+    if (!tp) {
+      const openTa = state.taHistoryBuffer.find(h => !h.endTime);
+      if (openTa) {
+        openTa.endTime = getCurrentDateTime(state);
+      }
+    }
+
     const decodeAf = (code: number) => (code >= 1 && code <= 204) ? (87.5 + (code * 0.1)).toFixed(1) : null;
     const decodeLfMf = (code: number) => {
       if (code >= 1 && code <= 15) return `${153 + (code - 1) * 9} kHz`;
@@ -1695,15 +1702,14 @@ const App: React.FC = () => {
       const diBit = (g2 >> 2) & 0x01; 
       const address = g2 & 0x03; 
 
-      if (ta !== state.ta || (!state.taInitialized && ta)) {
+      const effectiveTa = tp && ta;
+      const openTa = state.taHistoryBuffer.find(h => !h.endTime);
+      if (effectiveTa && !openTa) {
         const nowTime = getCurrentDateTime(state);
-        if (ta) {
-          state.taHistoryBuffer.unshift({ startTime: nowTime });
-          if (state.taHistoryBuffer.length > 50) state.taHistoryBuffer.pop();
-        } else if (state.taInitialized) {
-          const lastActive = state.taHistoryBuffer.find(h => !h.endTime);
-          if (lastActive) lastActive.endTime = nowTime;
-        }
+        state.taHistoryBuffer.unshift({ startTime: nowTime });
+        if (state.taHistoryBuffer.length > 50) state.taHistoryBuffer.pop();
+      } else if (!effectiveTa && openTa) {
+        openTa.endTime = getCurrentDateTime(state);
       }
       state.taInitialized = true;
       
@@ -2542,9 +2548,13 @@ const App: React.FC = () => {
           if (!isNaN(g3)) {
             const c1 = (g3 >> 8) & 0xFF;
             const c2 = g3 & 0xFF;
-            if (c1 >= 0x20 && c2 >= 0x20) {
-              network.psBuffer[variant * 2] = String.fromCharCode(c1);
-              network.psBuffer[variant * 2 + 1] = String.fromCharCode(c2);
+            const isValidC1 = c1 >= 0x20 || c1 === 0x00;
+            const isValidC2 = c2 >= 0x20 || c2 === 0x00;
+            if (isValidC1 && isValidC2) {
+              const char1 = c1 === 0x00 ? ' ' : String.fromCharCode(c1);
+              const char2 = c2 === 0x00 ? ' ' : String.fromCharCode(c2);
+              network.psBuffer[variant * 2] = char1;
+              network.psBuffer[variant * 2 + 1] = char2;
               const newPs = renderRdsBuffer(network.psBuffer);
               if (newPs !== network.ps) {
                 network.ps = newPs;
@@ -2558,12 +2568,12 @@ const App: React.FC = () => {
 
               if (variant === 0) {
                 network.psConsecutiveBuffer.fill(' ');
-                network.psConsecutiveBuffer[0] = String.fromCharCode(c1);
-                network.psConsecutiveBuffer[1] = String.fromCharCode(c2);
+                network.psConsecutiveBuffer[0] = char1;
+                network.psConsecutiveBuffer[1] = char2;
                 network.nextExpectedVariant = 1;
               } else if (variant === network.nextExpectedVariant) {
-                network.psConsecutiveBuffer[variant * 2] = String.fromCharCode(c1);
-                network.psConsecutiveBuffer[variant * 2 + 1] = String.fromCharCode(c2);
+                network.psConsecutiveBuffer[variant * 2] = char1;
+                network.psConsecutiveBuffer[variant * 2 + 1] = char2;
                 network.nextExpectedVariant = (variant + 1) % 4;
 
                 if (variant === 3) {
@@ -4275,7 +4285,7 @@ const App: React.FC = () => {
           title="TA HISTORY (TRAFFIC ANNOUNCEMENT) [0A / 0B]"
           onClose={() => setShowTaHistory(false)}
           data={rdsData.taHistory}
-          emptyMessage="No use of the TA flag detected so far."
+          emptyMessage="No use of the TP + TA combination detected so far."
           getCopyText={(item) => `[ACTIVATED: ${item.startTime}] [DEACTIVATED: ${item.endTime || "Currently active..."}] [DURATION: ${calculateTimeDiff(item.startTime, item.endTime)}]`}
           renderHeader={() => (
             <tr className="border-b border-slate-700 text-slate-500 bg-slate-900 sticky top-0 z-10">
