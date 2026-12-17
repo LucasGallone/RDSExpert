@@ -1,7 +1,100 @@
 
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
+import { createPortal } from 'react-dom';
 import { RdsData, PTY_RDS, PTY_RBDS, PTY_COMBINED } from '../types';
 import { HistoryViewerWrapper } from './HistoryControls';
+
+const EON_NULL_BYTE_TOOLTIP = `This PS ends with a null byte instead of an empty character.
+This is generally caused by an incorrect encoding performed by the RDS encoder.
+
+Although the EON function will work for this station (the PI code alone is sufficient), some receivers may have trouble recognizing this PS while decoding the EON list.`;
+
+const EonPsWithAlert: React.FC<{ ps: string; hasTrailingNull?: boolean }> = ({ ps, hasTrailingNull }) => {
+  const [showTooltip, setShowTooltip] = useState(false);
+  const [tooltipPos, setTooltipPos] = useState<{ top: number; left: number; placeBelow: boolean; arrowLeft: number } | null>(null);
+  const triggerRef = useRef<HTMLSpanElement>(null);
+  const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (timerRef.current) clearTimeout(timerRef.current);
+    };
+  }, []);
+
+  if (!hasTrailingNull) {
+    return <span className="text-slate-400 border-l border-slate-600 pl-4">{ps}</span>;
+  }
+
+  const handleMouseEnter = () => {
+    if (timerRef.current) clearTimeout(timerRef.current);
+    timerRef.current = setTimeout(() => {
+      if (triggerRef.current) {
+        const rect = triggerRef.current.getBoundingClientRect();
+        const placeBelow = rect.top < 170;
+        const maxTooltipWidth = Math.min(520, window.innerWidth - 32);
+        const clampedLeft = Math.max(16, Math.min(rect.left, window.innerWidth - maxTooltipWidth - 16));
+        const anchorCenter = rect.left + rect.width / 2;
+        const arrowLeft = Math.max(16, Math.min(anchorCenter - clampedLeft, maxTooltipWidth - 16));
+        setTooltipPos({
+          top: placeBelow ? rect.bottom + 8 : rect.top - 8,
+          left: clampedLeft,
+          placeBelow,
+          arrowLeft
+        });
+      }
+      setShowTooltip(true);
+    }, 150);
+  };
+
+  const handleMouseLeave = () => {
+    if (timerRef.current) {
+      clearTimeout(timerRef.current);
+      timerRef.current = null;
+    }
+    setShowTooltip(false);
+  };
+
+  return (
+    <span className="border-l border-slate-600 pl-4 inline-flex items-center">
+      <span
+        ref={triggerRef}
+        onMouseEnter={handleMouseEnter}
+        onMouseLeave={handleMouseLeave}
+        className="inline-flex items-center gap-2 text-slate-400 cursor-help"
+      >
+        <span className="whitespace-pre">{ps}</span>
+        <span
+          className="inline-flex items-center justify-center w-4 h-4 rounded-full bg-amber-500/20 text-amber-400 border border-amber-500/60 text-[10px] font-black leading-none shrink-0"
+          aria-label="PS null byte warning"
+        >
+          !
+        </span>
+      </span>
+      {showTooltip && tooltipPos && createPortal(
+        <div
+          style={{ top: tooltipPos.top, left: tooltipPos.left, maxWidth: 'min(520px, calc(100vw - 32px))' }}
+          className={`fixed z-[99999] pointer-events-none ${tooltipPos.placeBelow ? '' : '-translate-y-full'}`}
+        >
+          <div className="relative px-4 py-2.5 bg-slate-800 text-slate-100 text-xs font-sans font-normal leading-relaxed rounded border border-slate-600 shadow-[0_4px_16px_rgba(0,0,0,0.6)] whitespace-pre-line text-left">
+            {EON_NULL_BYTE_TOOLTIP}
+            {tooltipPos.placeBelow ? (
+              <div
+                style={{ left: tooltipPos.arrowLeft }}
+                className="absolute bottom-full -translate-x-1/2 -mb-[1px] border-4 border-transparent border-b-slate-600"
+              />
+            ) : (
+              <div
+                style={{ left: tooltipPos.arrowLeft }}
+                className="absolute top-full -translate-x-1/2 -mt-[1px] border-4 border-transparent border-t-slate-600"
+              />
+            )}
+          </div>
+        </div>,
+        document.body
+      )}
+    </span>
+  );
+};
 
 interface InfoGridProps {
   data: RdsData;
@@ -311,7 +404,10 @@ export const InfoGrid: React.FC<InfoGridProps> = ({ data, onEonTaHistoryClick })
                             >
                                 <span className="flex items-center gap-4">
                                     <span className="text-lg text-white">{eon.pi}</span>
-                                    <span className="text-slate-400 border-l border-slate-600 pl-4">{eonListUnderscores ? (eon.ps || "        ").replace(/ /g, '_') : (eon.ps || "        ")}</span>
+                                    <EonPsWithAlert
+                                      ps={eonListUnderscores ? (eon.ps || "        ").replace(/ /g, '_') : (eon.ps || "        ")}
+                                      hasTrailingNull={eon.psEndsWithNull}
+                                    />
                                 </span>
                                 <div className="flex items-center gap-3">
                                     <div className="flex items-center gap-1.5 font-mono">
