@@ -631,8 +631,10 @@ export const HistoryControls: React.FC<HistoryControlsProps> = ({ data, onSetRec
                         const code = char.charCodeAt(0);
                         return code < 32 ? `<${code.toString(16).toUpperCase().padStart(2, '0')}>` : char;
                     }).join('');
-                    const linePrefix = (showRtLine && item.isB !== undefined) ? `[Line ${item.isB ? 'B' : 'A'}] ` : '';
-                    return `[${item.time}] ${linePrefix}${formattedText}`;
+                    const lineLabel = item.line || (item.isB !== undefined ? (item.isB ? 'B' : 'A') : undefined);
+                    const linePrefix = (showRtLine && lineLabel) ? `[Line ${lineLabel}] ` : '';
+                    const repPrefix = `[Rep: ${item.count ?? 1}] `;
+                    return `[${item.time}] ${repPrefix}${linePrefix}${formattedText}`;
                 }}
                 renderHeader={(sortState) => (
                     <tr className="text-slate-500 sticky top-0 z-10 shadow-[0_1px_0_0_theme(colors.slate.700)] select-none">
@@ -644,7 +646,8 @@ export const HistoryControls: React.FC<HistoryControlsProps> = ({ data, onSetRec
                                 )}
                             </div>
                         </th>
-                        {showRtLine && <th className="py-3 px-2 w-10 text-center bg-slate-900">Line</th>}
+                        <th className="py-3 px-2 w-14 text-center bg-slate-900">Rep.</th>
+                        {showRtLine && <th className="py-3 px-2 w-14 text-center bg-slate-900">Line</th>}
                         <th className="p-3 bg-slate-900">Radiotext</th>
                     </tr>
                 )}
@@ -666,14 +669,25 @@ export const HistoryControls: React.FC<HistoryControlsProps> = ({ data, onSetRec
                         )}
                     </button>
                 )}
-                renderRow={(item: RtHistoryItem, i) => (
+                renderRow={(item: RtHistoryItem, i) => {
+                    const lineLabel = item.line || (item.isB !== undefined ? (item.isB ? 'B' : 'A') : undefined);
+                    return (
                     <tr key={i} className="border-b border-slate-800/50 hover:bg-slate-800/30 transition-colors">
                         <td className="p-3 text-slate-400 border-r border-slate-800/50 align-top">{item.time}</td>
+                        <td className="py-3 px-2 border-r border-slate-800/50 align-top text-center text-slate-300 font-mono w-14">
+                            {item.count ?? 1}
+                        </td>
                         {showRtLine && (
-                            <td className="py-3 px-2 border-r border-slate-800/50 align-top text-center w-10">
-                                {item.isB !== undefined && (
-                                    <span className={`inline-flex items-center justify-center w-5 h-5 leading-none text-xs font-bold rounded select-none border ${item.isB ? 'bg-blue-900/50 text-blue-400 border-blue-700/50' : 'bg-indigo-900/50 text-indigo-400 border-indigo-700/50'}`}>
-                                        {item.isB ? 'B' : 'A'}
+                            <td className="py-3 px-2 border-r border-slate-800/50 align-top text-center w-14">
+                                {lineLabel && (
+                                    <span className={`inline-flex items-center justify-center h-5 leading-none text-xs font-bold rounded select-none border whitespace-nowrap ${
+                                        lineLabel === 'A+B'
+                                            ? 'px-1.5 bg-purple-900/50 text-purple-300 border-purple-700/50'
+                                            : lineLabel === 'B'
+                                                ? 'w-5 bg-blue-900/50 text-blue-400 border-blue-700/50'
+                                                : 'w-5 bg-indigo-900/50 text-indigo-400 border-indigo-700/50'
+                                    }`}>
+                                        {lineLabel}
                                     </span>
                                 )}
                             </td>
@@ -693,7 +707,8 @@ export const HistoryControls: React.FC<HistoryControlsProps> = ({ data, onSetRec
                             })}
                         </td>
                     </tr>
-                )}
+                    );
+                }}
                 emptyMessage="No complete Radiotext messages recorded for now."
                 copyReverse={true}
                 enableTimeSort={true}
