@@ -201,6 +201,8 @@ export interface EonNetwork {
   pi: string;
   ps: string;
   psBuffer: string[]; // Internal use for building PS
+  psNullMask?: boolean[]; // Tracks positions filled with 0x00 null bytes
+  psEndsWithNull?: boolean; // True when decoded PS ends with a 0x00 null byte instead of 0x20
   psConsecutiveBuffer?: string[];
   nextExpectedVariant?: number;
   psValidationBuffer?: string;

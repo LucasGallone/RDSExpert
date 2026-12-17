@@ -2563,6 +2563,8 @@ const App: React.FC = () => {
             pi: eonPi, 
             ps: "--------", 
             psBuffer: new Array(8).fill('-'), 
+            psNullMask: new Array(8).fill(false),
+            psEndsWithNull: false,
             psConsecutiveBuffer: new Array(8).fill(' '),
             nextExpectedVariant: 0,
             psValidationBuffer: "",
@@ -2593,6 +2595,29 @@ const App: React.FC = () => {
               const char2 = c2 === 0x00 ? ' ' : String.fromCharCode(c2);
               network.psBuffer[variant * 2] = char1;
               network.psBuffer[variant * 2 + 1] = char2;
+              if (!network.psNullMask) {
+                network.psNullMask = new Array(8).fill(false);
+              }
+              network.psNullMask[variant * 2] = c1 === 0x00;
+              network.psNullMask[variant * 2 + 1] = c2 === 0x00;
+
+              let hasRealChar = false;
+              let lastNonSpaceIdx = -1;
+              for (let i = 0; i < 8; i++) {
+                const ch = network.psBuffer[i];
+                if (ch !== '-' && ch !== ' ') {
+                  hasRealChar = true;
+                }
+                if (ch !== ' ') {
+                  lastNonSpaceIdx = i;
+                }
+              }
+              const endsWithNull = hasRealChar && lastNonSpaceIdx >= 0 && lastNonSpaceIdx < 7 && network.psNullMask.slice(lastNonSpaceIdx + 1).some(Boolean);
+              if (network.psEndsWithNull !== endsWithNull) {
+                network.psEndsWithNull = endsWithNull;
+                state.isDirty = true;
+              }
+
               const newPs = renderRdsBuffer(network.psBuffer);
               if (newPs !== network.ps) {
                 network.ps = newPs;
